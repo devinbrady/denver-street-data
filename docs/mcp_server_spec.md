@@ -198,7 +198,7 @@ Keep PostGIS exactly as the notebooks use it.
 | *or* run PostGIS on the same VPS as the server | included in the ~$5 VPS, but you own backups |
 | **Total** | **~$0–35/month** depending on provider |
 
-Choose this if you also want `run_sql` against the live database, or plan to share the DB with other tools like the dashboard.
+Choose this if you want the hosted server and the notebooks to query the same live database.
 
 ### Option D (alternative, not MCP): hosted chatbot page
 
@@ -282,6 +282,6 @@ Use these as the test script. Each should be answerable with ≤ 3 tool calls an
 |---|---|---|
 | Who uses the hosted version? | You plus a few advocates | Not authless: per-person tokens (OAuth if the client requires it). `run_sql` stays on. Not built for public traffic. |
 | Is the current database the only copy of 2013–2020? | No, the old raw CSVs exist | Add a reproducible historical CSV load step (§5) and a nightly check that history wasn't truncated. |
-| Share a database with the dashboard? | No, keep them separate | **Option B (DuckDB file)** is the hosting plan. Expected cost is ~$0–6/month. Option C is no longer needed. |
+| Should the hosted server use the same Postgres database the notebooks pull from? | No. The local PostGIS stays the source the notebooks and ingest use. The hosted server gets its own read-only copy. | **Option B (DuckDB file)** is the hosting plan: each night, export from the local PostGIS (or a throwaway one built in CI) to DuckDB. Expected cost is ~$0–6/month. Option C (managed Postgres) is no longer needed. |
 
 **Resulting plan:** Phases 0–2 run locally (Option A, $0). Phase 3 deploys Option B with token auth for a small group of advocates.
