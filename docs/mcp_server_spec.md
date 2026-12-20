@@ -132,7 +132,7 @@ Other fixes the server needs:
 
 - **Timezones.** Several notebooks group with `to_char(reported_date, 'YYYY-MM')` without `AT TIME ZONE 'America/Denver'`, which shifts crashes near midnight at month and year boundaries. The server must always convert to Denver time first. Prefer the existing `crash_date`/`crash_year` columns, which are computed in local time.
 - **SQL injection.** Every notebook query is built with f-strings. That's fine in a notebook, but a server exposed to model-written input must use bound parameters everywhere.
-- **History depth.** The ingest endpoint is `ODC_CRIME_TRAFFICACCIDENTS5YR_P`. The name suggests a rolling 5-year window, so a database rebuilt from the API alone may lack 2013–2020. Older history comes from the raw CSV downloads you already have. Add a documented `load_historical_csvs` step (reusing `preprocess_crash_data`) so the full history can be rebuilt from CSVs plus the API. Also add a check that fails the nightly build if the earliest crash date moves later than 2013-01-01.
+- **History depth (checked 2026-12-20).** Despite the `5YR` in its name, the ArcGIS endpoint `ODC_CRIME_TRAFFICACCIDENTS5YR_P` returns **all history**: 297,249 records, with `reported_date` from 2013-01-01 to 2026-12-17. Every year from 2013 on has 15k–26k records. So the full database can be rebuilt from the API alone, and the old CSVs are only a backup. One catch: `SnapshotCrashData.max_records_to_get = 50000` stops a load into an empty table after the first 50k records (2013 to early 2015). A from-scratch rebuild needs that cap raised or removed. At 2,000 records per page with a 5 s pause, the full pull is about 150 requests, roughly 15 minutes. Keep a check that fails the nightly build if the earliest crash date moves later than 2013-01-01, in case the city changes the endpoint.
 
 ---
 
@@ -256,7 +256,7 @@ tests/
 | 0 | Extract `scripts/queries/` from notebooks; add tests against known numbers (e.g., deadly crashes by year) | Notebooks still produce the same figures | 1 weekend |
 | 1 | Local stdio server: `dataset_info`, `crash_counts`, `year_to_date_comparison`, `crashes_near_location` (intersections geocoder), `get_crash`, `recent_crashes`, street tools, `run_sql` | You can answer the Federal and Montview & Cherry questions from Claude Desktop | 1–2 weekends |
 | 2 | Schema additions (§5), `breakdown`, `compare_dates`, `compare_locations` | Vehicle type, hit-and-run, and Spring Break questions answered | 1–2 weekends |
-| 3 | Remote: DuckDB export (full history from CSVs + API) + GitHub Actions nightly refresh + Cloud Run/Fly deploy + per-person tokens + rate limit | An advocate adds it as a connector and answers a question on their own | 1–2 weekends |
+| 3 | Remote: DuckDB export (full history from the API) + GitHub Actions nightly refresh + Cloud Run/Fly deploy + per-person tokens + rate limit | An advocate adds it as a connector and answers a question on their own | 1–2 weekends |
 | 4 (optional) | Chart tool for social-ready PNGs; chatbot page (Option D) | – | – |
 
 ---
@@ -281,7 +281,7 @@ Use these as the test script. Each should be answerable with ≤ 3 tool calls an
 | Question | Decision | Effect on this spec |
 |---|---|---|
 | Who uses the hosted version? | You plus a few advocates | Not authless: per-person tokens (OAuth if the client requires it). `run_sql` stays on. Not built for public traffic. |
-| Is the current database the only copy of 2013–2020? | No, the old raw CSVs exist | Add a reproducible historical CSV load step (§5) and a nightly check that history wasn't truncated. |
+| Is the current database the only copy of 2013–2020? | No. The API itself serves all history back to 2013 (checked 2026-12-20), and the old raw CSVs are a backup. | Rebuild from the API: raise the 50k-record cap for from-scratch loads (§5), and keep a nightly check that history wasn't truncated. |
 | Should the hosted server use the same Postgres database the notebooks pull from? | No. The local PostGIS stays the source the notebooks and ingest use. The hosted server gets its own read-only copy. | **Option B (DuckDB file)** is the hosting plan: each night, export from the local PostGIS (or a throwaway one built in CI) to DuckDB. Expected cost is ~$0–6/month. Option C (managed Postgres) is no longer needed. |
 
 **Resulting plan:** Phases 0–2 run locally (Option A, $0). Phase 3 deploys Option B with token auth for a small group of advocates.
