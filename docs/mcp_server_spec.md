@@ -1,6 +1,6 @@
 # Spec: Denver Street Data MCP Server
 
-**Status:** Draft  
+**Status:** Draft, decisions recorded in §11  
 **Goal:** Let people ask plain-English questions about Denver traffic crashes, such as "How many people were seriously hurt or killed on Federal since 2017?" or "What has happened at Montview & Cherry?", from Claude (Desktop, claude.ai, Claude Code) or any other MCP client. Claude picks and calls the tools. The server runs the analyses already worked out in `notebooks/`.
 
 ---
@@ -132,7 +132,7 @@ Other fixes the server needs:
 
 - **Timezones.** Several notebooks group with `to_char(reported_date, 'YYYY-MM')` without `AT TIME ZONE 'America/Denver'`, which shifts crashes near midnight at month and year boundaries. The server must always convert to Denver time first. Prefer the existing `crash_date`/`crash_year` columns, which are computed in local time.
 - **SQL injection.** Every notebook query is built with f-strings. That's fine in a notebook, but a server exposed to model-written input must use bound parameters everywhere.
-- **History depth.** The ingest endpoint is `ODC_CRIME_TRAFFICACCIDENTS5YR_P`. The name suggests a rolling 5-year window. Rebuilding the database from the API alone might lose 2013–2020 history, so keep a dump of the current table as the canonical archive.
+- **History depth.** The ingest endpoint is `ODC_CRIME_TRAFFICACCIDENTS5YR_P`. The name suggests a rolling 5-year window, so a database rebuilt from the API alone may lack 2013–2020. Older history comes from the raw CSV downloads you already have. Add a documented `load_historical_csvs` step (reusing `preprocess_crash_data`) so the full history can be rebuilt from CSVs plus the API. Also add a check that fails the nightly build if the earliest crash date moves later than 2013-01-01.
 
 ---
 
@@ -243,7 +243,7 @@ tests/
 
 - **Library:** official MCP Python SDK (`mcp`, `FastMCP`). Transports: **stdio** (local) and **Streamable HTTP** (remote).
 - **Pull the SQL out of the notebooks into `scripts/queries/`.** Then notebooks and the server share one implementation, and they stop drifting apart (the freeway list and address-correction map are already copied in three places).
-- **Auth:** the data is public, so a public remote server can run **without auth**. Claude custom connectors support authless remote servers. Add per-IP rate limiting (for example, 60 requests/minute) and turn off `run_sql`. If you later want to restrict access, put OAuth in front of it.
+- **Auth (decided: you + a few advocates).** The data is public, but the server isn't meant to be. Start with a bearer token per person, stored as server env vars, so one token can be revoked without affecting the others. Check that the clients your advocates use can send a custom header. If claude.ai custom connectors require OAuth for authenticated servers, put a small OAuth layer in front, such as a hosted identity provider's free tier or the MCP SDK's auth support. Because every user is trusted, `run_sql` stays **on** in the hosted version, still with the read-only role, timeout, and row cap. Keep per-token rate limiting (for example, 60 requests/minute) as a guard against runaway loops.
 - **Response size:** cap rows (default 50, max 500) and say when output was truncated. Large tool results cost the asker's tokens and dilute answers.
 - **Python:** keep the server's dependencies small: no Cartopy, matplotlib, or folium in the server image. That keeps the container small and cold starts fast.
 
@@ -256,7 +256,7 @@ tests/
 | 0 | Extract `scripts/queries/` from notebooks; add tests against known numbers (e.g., deadly crashes by year) | Notebooks still produce the same figures | 1 weekend |
 | 1 | Local stdio server: `dataset_info`, `crash_counts`, `year_to_date_comparison`, `crashes_near_location` (intersections geocoder), `get_crash`, `recent_crashes`, street tools, `run_sql` | You can answer the Federal and Montview & Cherry questions from Claude Desktop | 1–2 weekends |
 | 2 | Schema additions (§5), `breakdown`, `compare_dates`, `compare_locations` | Vehicle type, hit-and-run, and Spring Break questions answered | 1–2 weekends |
-| 3 | Remote: DuckDB export + GitHub Actions nightly refresh + Cloud Run/Fly deploy + rate limit | A friend adds it as a custom connector in claude.ai | 1 weekend |
+| 3 | Remote: DuckDB export (full history from CSVs + API) + GitHub Actions nightly refresh + Cloud Run/Fly deploy + per-person tokens + rate limit | An advocate adds it as a connector and answers a question on their own | 1–2 weekends |
 | 4 (optional) | Chart tool for social-ready PNGs; chatbot page (Option D) | – | – |
 
 ---
@@ -276,8 +276,12 @@ Use these as the test script. Each should be answerable with ≤ 3 tool calls an
 
 ---
 
-## 11. Open questions
+## 11. Decisions
 
-- Who should be able to use the public version: just you and a few advocates, or anyone? This decides authless vs. OAuth and whether `run_sql` is exposed.
-- Is pre-2021 history in the current database the only copy? See "History depth" in §5.
-- Should the dashboard (`Dashboard updates` commit) and the MCP server share one hosted database? If yes, that tips toward Option C.
+| Question | Decision | Effect on this spec |
+|---|---|---|
+| Who uses the hosted version? | You plus a few advocates | Not authless: per-person tokens (OAuth if the client requires it). `run_sql` stays on. Not built for public traffic. |
+| Is the current database the only copy of 2013–2020? | No, the old raw CSVs exist | Add a reproducible historical CSV load step (§5) and a nightly check that history wasn't truncated. |
+| Share a database with the dashboard? | No, keep them separate | **Option B (DuckDB file)** is the hosting plan. Expected cost is ~$0–6/month. Option C is no longer needed. |
+
+**Resulting plan:** Phases 0–2 run locally (Option A, $0). Phase 3 deploys Option B with token auth for a small group of advocates.
